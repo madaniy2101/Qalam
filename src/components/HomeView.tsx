@@ -17,6 +17,7 @@ import { PracticeMeta } from '../utils/practiceStorage';
 import { PracticeToolId } from './PracticeHubView';
 import { PWAInstallButton } from './PWAInstallButton';
 import { FeedbackSection } from './FeedbackSection';
+import { UsageStatsCard } from './UsageStatsCard';
 
 interface HomeViewProps {
   lessons: Lesson[];
@@ -344,6 +345,9 @@ export function HomeView({
           </div>
         </div>
       </section>
+
+      {/* Live Anonymous Usage Stats (Firebase Firestore) */}
+      <UsageStatsCard />
 
       {/* Public Feedback & Comments (Firebase Firestore) */}
       <FeedbackSection embedded />

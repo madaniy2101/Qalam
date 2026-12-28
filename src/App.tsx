@@ -12,6 +12,7 @@ import { QuizView } from './components/QuizView';
 import { PracticeHubView, PracticeToolId } from './components/PracticeHubView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineBanner } from './components/OfflineBanner';
+import { usePresenceTracker } from './hooks/usePresenceTracker';
 import {
   AppTab,
   CefrLevel,
@@ -38,6 +39,7 @@ import {
 } from './utils/practiceStorage';
 
 export default function App() {
+  usePresenceTracker();
   const [activeTab, setActiveTab] = useState<AppTab>('home');
   const [lessonsMode, setLessonsMode] = useState<'main' | 'books'>('main');
   const [lessonsInitialCefr, setLessonsInitialCefr] = useState<'all' | CefrLevel>('all');

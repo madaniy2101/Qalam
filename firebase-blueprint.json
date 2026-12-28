@@ -60,6 +60,42 @@
         }
       },
       "required": ["name", "level", "score", "total", "createdAt"]
+    },
+    "Presence": {
+      "title": "Presence",
+      "description": "Anonymous device presence record for live active, daily, and total unique visitor counts. Contains zero PII (random localStorage ID, YYYY-MM-DD day, platform enum, visit count, timestamps).",
+      "type": "object",
+      "properties": {
+        "day": {
+          "type": "string",
+          "pattern": "^20[0-9]{2}-[0-9]{2}-[0-9]{2}$",
+          "minLength": 10,
+          "maxLength": 10,
+          "description": "Current UTC date string (YYYY-MM-DD) when the device was last seen."
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["web", "ios", "android"],
+          "description": "Broad device platform category."
+        },
+        "visits": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000,
+          "description": "Total number of sessions opened from this anonymous device."
+        },
+        "firstSeen": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set once when the device first opened the app."
+        },
+        "lastSeen": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated on session open and periodic heartbeat."
+        }
+      },
+      "required": ["day", "platform", "visits", "firstSeen", "lastSeen"]
     }
   },
   "firestore": {
@@ -70,6 +106,10 @@
     "/placementResults/{resultId}": {
       "schema": { "$ref": "#/entities/PlacementResult" },
       "description": "Public placement test results readable and creatable by anyone without login; immutable once posted; deletable only by the verified app owner."
+    },
+    "/presence/{visitorId}": {
+      "schema": { "$ref": "#/entities/Presence" },
+      "description": "Anonymous device presence records for live online, daily, and total visitor counts. Devices record their own heartbeat without login; listing/viewing counts and deleting are strictly restricted to the verified app owner."
     }
   }
 }

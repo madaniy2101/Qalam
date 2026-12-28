@@ -14,6 +14,10 @@ service cloud.firestore {
         id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function existing() {
+      return resource.data;
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -58,6 +62,22 @@ service cloud.firestore {
         data.createdAt == request.time;
     }
 
+    function isValidPresence(data) {
+      return data.keys().hasAll(['day', 'platform', 'visits', 'firstSeen', 'lastSeen']) &&
+        data.keys().hasOnly(['day', 'platform', 'visits', 'firstSeen', 'lastSeen']) &&
+        data.day is string &&
+        data.day.size() == 10 &&
+        data.day.matches('^20[0-9]{2}-[0-9]{2}-[0-9]{2}$') &&
+        data.platform is string &&
+        data.platform in ['web', 'ios', 'android'] &&
+        data.visits is int &&
+        data.visits >= 1 &&
+        data.visits <= 100000 &&
+        data.firstSeen is timestamp &&
+        data.lastSeen is timestamp &&
+        data.lastSeen == request.time;
+    }
+
     // Public feedback comments (no PII stored; admin-only delete)
     match /comments/{commentId} {
       allow get: if isValidId(commentId);
@@ -74,6 +94,29 @@ service cloud.firestore {
       allow create: if isValidId(resultId) && isValidPlacementResult(incoming());
       allow update: if false;
       allow delete: if isValidId(resultId) && isAdmin();
+    }
+
+    // Anonymous device presence: devices may record their own heartbeat; only verified admin can list/view stats or delete
+    match /presence/{visitorId} {
+      allow get: if isValidId(visitorId) &&
+        visitorId.size() >= 12 &&
+        visitorId.size() <= 48;
+      allow list: if isAdmin();
+      allow create: if isValidId(visitorId) &&
+        visitorId.size() >= 12 &&
+        visitorId.size() <= 48 &&
+        isValidPresence(incoming()) &&
+        incoming().firstSeen == request.time &&
+        incoming().visits == 1;
+      allow update: if isValidId(visitorId) &&
+        visitorId.size() >= 12 &&
+        visitorId.size() <= 48 &&
+        isValidPresence(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['day', 'platform', 'visits', 'lastSeen']) &&
+        incoming().firstSeen == existing().firstSeen &&
+        incoming().visits >= existing().visits &&
+        incoming().visits <= existing().visits + 1;
+      allow delete: if isValidId(visitorId) && isAdmin();
     }
   }
 }
