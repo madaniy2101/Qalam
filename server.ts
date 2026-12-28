@@ -674,18 +674,26 @@ async function startServer() {
     }
   });
 
-  app.post('/api/tts', async (req, res) => {
-    const text = sanitizeText(req.body?.text);
+  const handleTtsRequest = async (req: express.Request, res: express.Response) => {
+    const rawText = req.method === 'GET' ? req.query.text ?? req.query.t : req.body?.text;
+    const text = sanitizeText(rawText);
     if (!text) {
       res.status(400).json({ error: 'Matn kiritilmadi yoki juda uzun.' });
       return;
     }
 
+    const sendAudio = (buffer: Buffer, contentType: string) => {
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Length', String(buffer.length));
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.status(200).send(buffer);
+    };
+
     const cached = ttsCache.get(text);
     if (cached) {
-      res.setHeader('Content-Type', cached.contentType);
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-      res.status(200).send(cached.buffer);
+      sendAudio(cached.buffer, cached.contentType);
       return;
     }
 
@@ -743,9 +751,7 @@ async function startServer() {
         if (audio?.data) {
           const wavBuffer = Buffer.from(audio.data, 'base64');
           setCachedAudio(text, wavBuffer, 'audio/wav');
-          res.setHeader('Content-Type', 'audio/wav');
-          res.setHeader('Cache-Control', 'public, max-age=86400');
-          res.status(200).send(wavBuffer);
+          sendAudio(wavBuffer, 'audio/wav');
           return;
         }
       } catch (err) {
@@ -763,9 +769,7 @@ async function startServer() {
       const mp3Buffer = await fetchBackupArabicTts(text);
       if (mp3Buffer && mp3Buffer.length > 0) {
         setCachedAudio(text, mp3Buffer, 'audio/mpeg');
-        res.setHeader('Content-Type', 'audio/mpeg');
-        res.setHeader('Cache-Control', 'public, max-age=86400');
-        res.status(200).send(mp3Buffer);
+        sendAudio(mp3Buffer, 'audio/mpeg');
         return;
       }
     } catch (backupErr) {
@@ -774,7 +778,10 @@ async function startServer() {
     }
 
     res.status(503).json({ error: "Talaffuzni yaratib bo'lmadi. Birozdan so'ng qayta urinib ko'ring." });
-  });
+  };
+
+  app.post('/api/tts', handleTtsRequest);
+  app.get('/api/tts', handleTtsRequest);
 
   app.use((err: { type?: string; status?: number }, req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (!req.path.startsWith('/api/')) {
