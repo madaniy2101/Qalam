@@ -16,7 +16,7 @@ export type SpeakResult = 'spoken' | 'fallback-speech' | 'error';
 export const AUDIO_CACHE_NAME = 'qalam-audio-cache-v1';
 const TTS_COOLDOWN_KEY = 'qalam_tts_cooldown_until';
 
-// Tiny valid 1-sample silent WAV used strictly to bless HTMLAudioElement inside an iOS user gesture
+// Tiny valid 1-sample silent WAV used strictly to prime HTMLAudioElement on iOS Safari
 const SILENT_WAV_DATA_URI =
   'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
 
@@ -24,15 +24,25 @@ const audioBufferCache = new Map<string, { data: ArrayBuffer; mimeType: string }
 const audioUrlCache = new Map<string, string>();
 
 let sharedAudioCtx: AudioContext | null = null;
-let audioCtxUnlocked = false;
 let sharedAudio: HTMLAudioElement | null = null;
 let sharedAudioUnlocked = false;
+let activeAudioEl: HTMLAudioElement | null = null;
 let activeSourceNode: AudioBufferSourceNode | null = null;
 let activeAbort: AbortController | null = null;
 let activePlaybackCleanup: (() => void) | null = null;
 let activeToken = 0;
 let ttsCooldownMemoryUntil = 0;
 let unlockListenersAttached = false;
+
+function isIosDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const platform = navigator.platform || '';
+  return (
+    /iPad|iPhone|iPod/i.test(ua) ||
+    (platform === 'MacIntel' && typeof navigator.maxTouchPoints === 'number' && navigator.maxTouchPoints > 1)
+  );
+}
 
 function getAudioContextConstructor(): typeof AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -79,7 +89,6 @@ function getAudioContext(): AudioContext | null {
   try {
     if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
       sharedAudioCtx = new Ctor();
-      audioCtxUnlocked = false;
     }
     return sharedAudioCtx;
   } catch {
@@ -87,9 +96,36 @@ function getAudioContext(): AudioContext | null {
   }
 }
 
+function resumeAudioContextWithTimeout(ctx: AudioContext, timeoutMs = 300): Promise<boolean> {
+  if (ctx.state === 'running') return Promise.resolve(true);
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(ok);
+    };
+    const timer = window.setTimeout(() => {
+      finish(ctx.state === 'running');
+    }, timeoutMs);
+
+    try {
+      const p = ctx.resume();
+      if (p && typeof p.then === 'function') {
+        p.then(() => finish(ctx.state === 'running')).catch(() => finish(false));
+      } else {
+        finish(ctx.state === 'running');
+      }
+    } catch {
+      finish(false);
+    }
+  });
+}
+
 /**
- * Synchronously unlocks/resumes Web Audio and (optionally) primes the reusable playsInline
- * HTMLAudioElement inside a user gesture handler so iOS Safari allows async audio playback.
+ * Synchronously unlocks/resumes Web Audio and (on iOS gestures) primes the reusable playsInline
+ * HTMLAudioElement inside a user tap/click handler so iOS Safari allows async audio playback.
  */
 export function unlockAudioForIOS(primeMediaElement = false): void {
   if (typeof window === 'undefined') return;
@@ -103,74 +139,79 @@ export function unlockAudioForIOS(primeMediaElement = false): void {
       if (state === 'suspended' || state === 'interrupted') {
         void ctx.resume().catch(() => {});
       }
-      if (!audioCtxUnlocked) {
+      // On iOS Safari, playing a 1-sample silent buffer synchronously inside the tap unlocks Web Audio
+      if (isIosDevice() && ctx.state !== 'running') {
         const silentBuffer = ctx.createBuffer(1, 1, 22050);
         const source = ctx.createBufferSource();
         source.buffer = silentBuffer;
         source.connect(ctx.destination);
         source.start(0);
-        audioCtxUnlocked = true;
       }
     } catch {
       // Ignore unlock errors on restricted environments
     }
   }
 
-  const audio = getSharedAudio();
-  if (audio && primeMediaElement && !sharedAudioUnlocked && audio.paused) {
-    try {
-      audio.muted = true;
-      audio.src = SILENT_WAV_DATA_URI;
-      const p = audio.play();
-      if (p && typeof p.then === 'function') {
-        p.then(() => {
-          // Only reset if no real playback took over this element
-          if (audio.src === SILENT_WAV_DATA_URI) {
-            audio.pause();
-            audio.currentTime = 0;
-          }
+  // Only prime the shared HTMLAudioElement on iOS when no real audio is currently active
+  if (
+    primeMediaElement &&
+    isIosDevice() &&
+    !sharedAudioUnlocked &&
+    !activePlaybackCleanup &&
+    !activeAudioEl
+  ) {
+    const audio = getSharedAudio();
+    if (audio && audio.paused) {
+      try {
+        audio.muted = true;
+        audio.src = SILENT_WAV_DATA_URI;
+        const p = audio.play();
+        if (p && typeof p.then === 'function') {
+          p.then(() => {
+            if (audio.src === SILENT_WAV_DATA_URI) {
+              audio.pause();
+              audio.currentTime = 0;
+            }
+            audio.muted = false;
+            sharedAudioUnlocked = true;
+          }).catch(() => {
+            audio.muted = false;
+          });
+        } else {
           audio.muted = false;
           sharedAudioUnlocked = true;
-        }).catch(() => {
-          audio.muted = false;
-        });
-      } else {
+        }
+      } catch {
         audio.muted = false;
-        sharedAudioUnlocked = true;
       }
-    } catch {
-      audio.muted = false;
     }
   }
 
-  if (audioCtxUnlocked && sharedAudioUnlocked && sharedAudioCtx?.state === 'running') {
+  if (sharedAudioCtx?.state === 'running' && (!isIosDevice() || sharedAudioUnlocked)) {
     detachUnlockListeners();
   }
 }
 
 function handleFirstGestureUnlock(): void {
-  unlockAudioForIOS(true);
+  // Only unlock on genuine activation events (click / touchend) so Chrome never creates a blocked context
+  unlockAudioForIOS(isIosDevice());
 }
 
 function detachUnlockListeners(): void {
   if (!unlockListenersAttached || typeof window === 'undefined') return;
   unlockListenersAttached = false;
-  window.removeEventListener('touchstart', handleFirstGestureUnlock, true);
   window.removeEventListener('touchend', handleFirstGestureUnlock, true);
-  window.removeEventListener('pointerdown', handleFirstGestureUnlock, true);
   window.removeEventListener('click', handleFirstGestureUnlock, true);
 }
 
 function attachUnlockListeners(): void {
   if (unlockListenersAttached || typeof window === 'undefined') return;
   unlockListenersAttached = true;
-  window.addEventListener('touchstart', handleFirstGestureUnlock, { capture: true, passive: true });
   window.addEventListener('touchend', handleFirstGestureUnlock, { capture: true, passive: true });
-  window.addEventListener('pointerdown', handleFirstGestureUnlock, { capture: true, passive: true });
   window.addEventListener('click', handleFirstGestureUnlock, { capture: true, passive: true });
 }
 
-if (typeof window !== 'undefined') {
+if (typeof window !== 'undefined' && isIosDevice()) {
   attachUnlockListeners();
 }
 
@@ -222,6 +263,24 @@ function isAudioContentType(contentType: string | null | undefined): boolean {
   return lower.startsWith('audio/') || lower.includes('audio/mpeg') || lower.includes('audio/wav');
 }
 
+function sniffAudioMimeType(data: ArrayBuffer, headerMime: string): string | null {
+  if (isAudioContentType(headerMime)) return headerMime.split(';')[0].trim();
+  if (data.byteLength < 4) return null;
+  const bytes = new Uint8Array(data, 0, 4);
+  // RIFF (WAV)
+  if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46) {
+    return 'audio/wav';
+  }
+  // ID3 or MPEG sync word (MP3)
+  if (
+    (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) ||
+    (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0)
+  ) {
+    return 'audio/mpeg';
+  }
+  return null;
+}
+
 function audioCacheKey(text: string): string {
   return `https://qalam.local/tts?t=${encodeURIComponent(text.trim())}`;
 }
@@ -248,13 +307,14 @@ async function readFromPersistentAudioCache(
     const match = await cache.match(key);
     if (!match) return null;
     const contentType = match.headers.get('Content-Type') || '';
-    if (contentType && !isAudioContentType(contentType)) {
+    const data = await match.arrayBuffer();
+    if (data.byteLength === 0) return null;
+    const mimeType = sniffAudioMimeType(data, contentType);
+    if (!mimeType) {
       await cache.delete(key);
       return null;
     }
-    const data = await match.arrayBuffer();
-    if (data.byteLength === 0) return null;
-    return { data, mimeType: isAudioContentType(contentType) ? contentType : 'audio/mpeg' };
+    return { data, mimeType };
   } catch {
     return null;
   }
@@ -336,17 +396,21 @@ export async function cacheTextsAudio(
         body: JSON.stringify({ text }),
       });
       const contentType = response.headers.get('Content-Type') || '';
-      if (response.ok && isAudioContentType(contentType)) {
+      if (response.ok) {
         const data = await response.arrayBuffer();
-        if (data.byteLength > 0) {
-          await writeToPersistentAudioCache(text, data, contentType);
-          storeInMemoryAudio(text, data, contentType);
+        const mimeType = sniffAudioMimeType(data, contentType);
+        if (data.byteLength > 0 && mimeType) {
+          await writeToPersistentAudioCache(text, data, mimeType);
+          storeInMemoryAudio(text, data, mimeType);
           saved += 1;
         } else {
-          failed += 1;
+          recordTtsFailureCooldown(404);
+          failed += unique.length - i;
+          onProgress?.(unique.length, unique.length);
+          break;
         }
       } else {
-        recordTtsFailureCooldown(response.ok ? 404 : response.status);
+        recordTtsFailureCooldown(response.status);
         failed += 1;
         if (
           response.status === 404 ||
@@ -354,8 +418,7 @@ export async function cacheTextsAudio(
           response.status === 429 ||
           response.status === 502 ||
           response.status === 503 ||
-          response.status === 504 ||
-          (response.ok && !isAudioContentType(contentType))
+          response.status === 504
         ) {
           failed += unique.length - i - 1;
           onProgress?.(unique.length, unique.length);
@@ -399,6 +462,15 @@ function stopCurrentPlayback(): number {
     }
     activeSourceNode = null;
   }
+  if (activeAudioEl) {
+    try {
+      activeAudioEl.pause();
+      activeAudioEl.currentTime = 0;
+    } catch {
+      // ignore
+    }
+    activeAudioEl = null;
+  }
   if (sharedAudio) {
     try {
       sharedAudio.pause();
@@ -440,14 +512,16 @@ async function playViaWebAudio(data: ArrayBuffer, token: number): Promise<boolea
   const ctx = getAudioContext();
   if (!ctx) return false;
   try {
-    const state = ctx.state as string;
-    if (state === 'suspended' || state === 'interrupted') {
-      await ctx.resume();
-    }
+    const running = await resumeAudioContextWithTimeout(ctx, 300);
     if (token !== activeToken) return true;
+    // Never claim success if AudioContext stayed suspended/interrupted (otherwise audio is silent!)
+    if (!running || ctx.state !== 'running') {
+      return false;
+    }
 
     const decoded = await decodeAudioBuffer(ctx, data);
     if (token !== activeToken) return true;
+    if (ctx.state !== 'running') return false;
 
     const source = ctx.createBufferSource();
     source.buffer = decoded;
@@ -470,14 +544,13 @@ async function playViaWebAudio(data: ArrayBuffer, token: number): Promise<boolea
   }
 }
 
-async function playUrlOnSharedAudio(
+async function playUrlOnAudioElement(
+  audio: HTMLAudioElement,
   url: string,
   token: number,
   options?: { referrerPolicy?: string; timeoutMs?: number }
 ): Promise<boolean> {
-  const audio = getSharedAudio();
-  if (!audio || token !== activeToken) return token !== activeToken;
-
+  if (token !== activeToken) return true;
   const timeoutMs = options?.timeoutMs ?? 6000;
 
   return new Promise<boolean>((resolve) => {
@@ -513,6 +586,7 @@ async function playUrlOnSharedAudio(
     const onError = () => settle(false);
 
     activePlaybackCleanup = abortAndSettle;
+    activeAudioEl = audio;
     audio.addEventListener('playing', onPlaying, { once: true });
     audio.addEventListener('ended', onEnded, { once: true });
     audio.addEventListener('error', onError, { once: true });
@@ -523,6 +597,7 @@ async function playUrlOnSharedAudio(
 
     try {
       audio.muted = false;
+      audio.volume = 1;
       setAudioPlaysInline(audio);
       // Never set crossOrigin here so cross-origin TTS MP3 streams work cleanly
       audio.removeAttribute('crossorigin');
@@ -532,19 +607,35 @@ async function playUrlOnSharedAudio(
         audio.removeAttribute('referrerpolicy');
       }
       audio.src = url;
-      audio.load();
       const playPromise = audio.play();
-      if (playPromise && typeof playPromise.catch === 'function') {
-        playPromise.then(() => {
-          sharedAudioUnlocked = true;
-        }).catch(() => {
-          settle(false);
-        });
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            if (audio === sharedAudio) {
+              sharedAudioUnlocked = true;
+            }
+            settle(true);
+          })
+          .catch(() => {
+            settle(false);
+          });
       }
     } catch {
       settle(false);
     }
   });
+}
+
+function getOrCreateBlobUrl(text: string, data: ArrayBuffer, mimeType: string): string | null {
+  const existing = audioUrlCache.get(text);
+  if (existing) return existing;
+  try {
+    const url = URL.createObjectURL(new Blob([data.slice(0)], { type: mimeType || 'audio/mpeg' }));
+    audioUrlCache.set(text, url);
+    return url;
+  } catch {
+    return null;
+  }
 }
 
 async function playAudioBytes(
@@ -555,27 +646,36 @@ async function playAudioBytes(
 ): Promise<boolean> {
   if (token !== activeToken) return true;
 
-  // 1. Prefer Web Audio API (most reliable on iOS Safari after async fetch)
-  if (await playViaWebAudio(data, token)) {
-    return true;
+  if (isIosDevice()) {
+    // On iOS Safari, unlocked Web Audio decodeAudioData is the most reliable after async fetch
+    if (await playViaWebAudio(data, token)) {
+      return true;
+    }
+    if (token !== activeToken) return true;
+
+    const url = getOrCreateBlobUrl(text, data, mimeType);
+    if (!url) return false;
+    const target = getSharedAudio() || new Audio();
+    const ok = await playUrlOnAudioElement(target, url, token, { timeoutMs: 4500 });
+    if (!ok) {
+      audioUrlCache.delete(text);
+    }
+    return ok;
+  }
+
+  // On desktop & Android Chrome/Firefox/Edge, direct HTMLAudioElement playback is rock-solid
+  const url = getOrCreateBlobUrl(text, data, mimeType);
+  if (url) {
+    const fresh = new Audio();
+    fresh.preload = 'auto';
+    const ok = await playUrlOnAudioElement(fresh, url, token, { timeoutMs: 4500 });
+    if (ok) return true;
+    audioUrlCache.delete(text);
   }
   if (token !== activeToken) return true;
 
-  // 2. Fallback to the blessed reusable playsInline HTMLAudioElement
-  let url = audioUrlCache.get(text);
-  if (!url) {
-    try {
-      url = URL.createObjectURL(new Blob([data.slice(0)], { type: mimeType || 'audio/mpeg' }));
-      audioUrlCache.set(text, url);
-    } catch {
-      return false;
-    }
-  }
-  const ok = await playUrlOnSharedAudio(url, token, { timeoutMs: 4000 });
-  if (!ok) {
-    audioUrlCache.delete(text);
-  }
-  return ok;
+  // Fallback to Web Audio if HTMLAudioElement was blocked
+  return playViaWebAudio(data, token);
 }
 
 function splitTextForDirectTts(text: string, maxLen = 170): string[] {
@@ -601,44 +701,40 @@ async function tryDirectTranslateTtsFallback(text: string, token: number): Promi
   const chunks = splitTextForDirectTts(text, 170);
   if (chunks.length === 0) return false;
 
-  // Play the first chunk immediately to confirm reachability on this device
+  const target = (isIosDevice() ? getSharedAudio() : null) || new Audio();
   const firstUrl = `https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=ar&client=tw-ob&q=${encodeURIComponent(
     chunks[0]
   )}`;
-  const started = await playUrlOnSharedAudio(firstUrl, token, {
+  const started = await playUrlOnAudioElement(target, firstUrl, token, {
     referrerPolicy: 'no-referrer',
     timeoutMs: 5500,
   });
   if (!started || token !== activeToken) return started;
 
-  // Queue any remaining chunks sequentially if text was longer than 170 chars
   if (chunks.length > 1) {
-    const audio = getSharedAudio();
-    if (audio) {
-      for (let i = 1; i < chunks.length; i += 1) {
-        if (token !== activeToken) break;
-        await new Promise<void>((resolve) => {
-          const onDone = () => {
-            audio.removeEventListener('ended', onDone);
-            audio.removeEventListener('error', onDone);
-            resolve();
-          };
-          audio.addEventListener('ended', onDone, { once: true });
-          audio.addEventListener('error', onDone, { once: true });
-          if (audio.ended || audio.paused) {
-            onDone();
-          }
-        });
-        if (token !== activeToken) break;
-        const nextUrl = `https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=ar&client=tw-ob&q=${encodeURIComponent(
-          chunks[i]
-        )}`;
-        const ok = await playUrlOnSharedAudio(nextUrl, token, {
-          referrerPolicy: 'no-referrer',
-          timeoutMs: 5500,
-        });
-        if (!ok) break;
-      }
+    for (let i = 1; i < chunks.length; i += 1) {
+      if (token !== activeToken) break;
+      await new Promise<void>((resolve) => {
+        const onDone = () => {
+          target.removeEventListener('ended', onDone);
+          target.removeEventListener('error', onDone);
+          resolve();
+        };
+        target.addEventListener('ended', onDone, { once: true });
+        target.addEventListener('error', onDone, { once: true });
+        if (target.ended || target.paused) {
+          onDone();
+        }
+      });
+      if (token !== activeToken) break;
+      const nextUrl = `https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=ar&client=tw-ob&q=${encodeURIComponent(
+        chunks[i]
+      )}`;
+      const ok = await playUrlOnAudioElement(target, nextUrl, token, {
+        referrerPolicy: 'no-referrer',
+        timeoutMs: 5500,
+      });
+      if (!ok) break;
     }
   }
   return true;
@@ -654,7 +750,6 @@ function tryBrowserArabicSpeech(text: string): boolean {
     const arabicVoice =
       voices.find((v) => v.lang.toLowerCase().startsWith('ar-sa')) ||
       voices.find((v) => v.lang.toLowerCase().startsWith('ar'));
-    // Avoid silent/English gibberish fallback on iPhones without an Arabic voice installed
     if (!arabicVoice) {
       return false;
     }
@@ -670,9 +765,9 @@ function tryBrowserArabicSpeech(text: string): boolean {
 }
 
 /**
- * Plays native Arabic pronunciation reliably on iOS Safari, Android, and desktop browsers:
- * 1. Synchronously unlocks/resumes AudioContext inside the tap handler before any await
- * 2. Plays cached/fetched audio via Web Audio decodeAudioData (with playsInline HTMLAudioElement fallback)
+ * Plays native Arabic pronunciation reliably on Chrome, Android, desktop browsers, and iOS Safari:
+ * 1. Synchronously unlocks/resumes AudioContext on iOS inside the tap handler before any await
+ * 2. Uses direct HTMLAudioElement on Chrome/desktop and unlocked Web Audio (+ playsInline fallback) on iOS
  * 3. Falls back to direct Arabic MP3 stream & installed Arabic speechSynthesis when /api/tts is unavailable
  */
 export async function speakArabic(text: string): Promise<SpeakResult> {
@@ -717,20 +812,23 @@ export async function speakArabic(text: string): Promise<SpeakResult> {
       });
 
       const contentType = response.headers.get('Content-Type') || '';
-      if (response.ok && isAudioContentType(contentType)) {
+      if (response.ok) {
         const data = await response.arrayBuffer();
-        if (data.byteLength > 0) {
-          storeInMemoryAudio(cleaned, data, contentType);
-          void writeToPersistentAudioCache(cleaned, data, contentType);
+        const mimeType = sniffAudioMimeType(data, contentType);
+        if (data.byteLength > 0 && mimeType) {
+          storeInMemoryAudio(cleaned, data, mimeType);
+          void writeToPersistentAudioCache(cleaned, data, mimeType);
 
           if (myToken !== activeToken) {
             return 'spoken';
           }
-          const ok = await playAudioBytes(cleaned, data, contentType, myToken);
+          const ok = await playAudioBytes(cleaned, data, mimeType, myToken);
           if (ok) return 'spoken';
+        } else {
+          recordTtsFailureCooldown(404);
         }
       } else {
-        recordTtsFailureCooldown(response.ok ? 404 : response.status);
+        recordTtsFailureCooldown(response.status);
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
