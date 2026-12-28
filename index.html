@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="uz">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Qalam — Interaktiv arabcha dars va test platformasi</title>
+    <meta
+      name="description"
+      content="Interaktiv arabcha darslar, 28 ta harfning 4 xil shakli, harakatli va harakatsiz o'qish mashqlari hamda qisqa testlar."
+    />
+    <meta property="og:title" content="Qalam — Interaktiv arabcha dars va test platformasi" />
+    <meta
+      property="og:description"
+      content="Interaktiv arabcha darslar, 28 ta harfning 4 xil shakli, harakatli va harakatsiz o'qish mashqlari hamda qisqa testlar."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#0F6A5B" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Qalam" />
+    <link rel="icon" type="image/png" sizes="64x64" href="/favicon-64.png" />
+    <link rel="shortcut icon" href="/favicon.ico" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Noto+Naskh+Arabic:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="bg-[#F6F8F7] text-[#0F172A] antialiased selection:bg-[#0F6A5B]/15 selection:text-[#0F6A5B]">
+    <div id="root"></div>
+    <script>
+      window.__qalamDeferredPrompt = null;
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        window.__qalamDeferredPrompt = e;
+      });
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

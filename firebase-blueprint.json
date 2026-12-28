@@ -1,0 +1,75 @@
+{
+  "entities": {
+    "Comment": {
+      "title": "Comment",
+      "description": "Public, login-free feedback comment about the Qalam app. Contains no PII; only the owner account can delete entries.",
+      "type": "object",
+      "properties": {
+        "author": {
+          "type": "string",
+          "description": "Display name entered by the commenter.",
+          "minLength": 2,
+          "maxLength": 50
+        },
+        "text": {
+          "type": "string",
+          "description": "Feedback comment body about the app.",
+          "minLength": 3,
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set at creation via serverTimestamp()."
+        }
+      },
+      "required": ["author", "text", "createdAt"]
+    },
+    "PlacementResult": {
+      "title": "PlacementResult",
+      "description": "Public Arabic CEFR placement test leaderboard entry (display name, level, score out of 20, timestamp). Readable and creatable by anyone without login; immutable once created; deletable only by the verified app owner.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Display name entered before starting the placement test.",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "level": {
+          "type": "string",
+          "enum": ["A1", "A2", "B1", "B2", "C1"],
+          "description": "Assigned CEFR level from the 20-question placement test."
+        },
+        "score": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20,
+          "description": "Number of correct answers out of total questions."
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Total number of questions in the placement test (20)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set at creation via serverTimestamp()."
+        }
+      },
+      "required": ["name", "level", "score", "total", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/Comment" },
+      "description": "Public feedback comments readable and creatable by anyone without login; immutable once posted; deletable only by the verified app owner."
+    },
+    "/placementResults/{resultId}": {
+      "schema": { "$ref": "#/entities/PlacementResult" },
+      "description": "Public placement test results readable and creatable by anyone without login; immutable once posted; deletable only by the verified app owner."
+    }
+  }
+}

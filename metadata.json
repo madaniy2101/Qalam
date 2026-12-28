@@ -1,0 +1,6 @@
+{
+  "name": "Qalam",
+  "description": "Interaktiv arabcha darslar, harflar shakli, harakatli va harakatsiz o'qish hamda qisqa testlar platformasi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

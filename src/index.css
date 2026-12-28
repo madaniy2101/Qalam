@@ -1,0 +1,92 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-arabic: "Noto Naskh Arabic", "Traditional Arabic", "Geeza Pro", serif;
+  --color-canvas: #F6F8F7;
+  --color-surface: #FFFFFF;
+  --color-ink: #0F172A;
+  --color-muted: #475569;
+  --color-subtle: #64748B;
+  --color-border: #E2E6E5;
+  --color-accent: #0F6A5B;
+  --color-accent-hover: #0B5549;
+  --color-accent-soft: #EBF4F2;
+  --color-danger: #B42318;
+  --color-danger-soft: #FEF3F2;
+  --color-warn: #A16207;
+  --color-warn-soft: #FEFCE8;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    scroll-behavior: smooth;
+  }
+
+  button,
+  a,
+  input,
+  textarea,
+  select {
+    outline-color: var(--color-accent);
+  }
+}
+
+.font-arabic {
+  font-family: var(--font-arabic);
+  font-feature-settings: "kern" 1, "liga" 1, "calt" 1;
+}
+
+.headline-balance {
+  text-wrap: balance;
+}
+
+/* Smooth 3D flashcard flip using compositor properties only */
+.flip-stage {
+  perspective: 1200px;
+}
+
+.flip-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  transform-style: preserve-3d;
+  transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.flip-card.is-flipped {
+  transform: rotateY(180deg);
+}
+
+.flip-face {
+  grid-area: 1 / 1;
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: break-word;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.flip-card:not(.is-flipped) .flip-back {
+  pointer-events: none;
+}
+
+.flip-card.is-flipped .flip-front {
+  pointer-events: none;
+}
+
+.flip-back {
+  transform: rotateY(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flip-card {
+    transition: none;
+  }
+  html {
+    scroll-behavior: auto;
+  }
+}

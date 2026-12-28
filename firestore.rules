@@ -1,0 +1,79 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string &&
+        id.size() >= 1 &&
+        id.size() <= 128 &&
+        id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email == 'rafiqovasror3859@gmail.com';
+    }
+
+    function isValidComment(data) {
+      return data.keys().hasAll(['author', 'text', 'createdAt']) &&
+        data.keys().hasOnly(['author', 'text', 'createdAt']) &&
+        data.author is string &&
+        data.author.trim().size() >= 2 &&
+        data.author.size() <= 50 &&
+        data.text is string &&
+        data.text.trim().size() >= 3 &&
+        data.text.size() <= 500 &&
+        data.createdAt is timestamp &&
+        data.createdAt == request.time;
+    }
+
+    function isValidPlacementResult(data) {
+      return data.keys().hasAll(['name', 'level', 'score', 'total', 'createdAt']) &&
+        data.keys().hasOnly(['name', 'level', 'score', 'total', 'createdAt']) &&
+        data.name is string &&
+        data.name.trim().size() >= 2 &&
+        data.name.size() <= 40 &&
+        data.level is string &&
+        data.level in ['A1', 'A2', 'B1', 'B2', 'C1'] &&
+        data.score is int &&
+        data.total is int &&
+        data.total == 20 &&
+        data.score >= 0 &&
+        data.score <= data.total &&
+        data.createdAt is timestamp &&
+        data.createdAt == request.time;
+    }
+
+    // Public feedback comments (no PII stored; admin-only delete)
+    match /comments/{commentId} {
+      allow get: if isValidId(commentId);
+      allow list: if true;
+      allow create: if isValidId(commentId) && isValidComment(incoming());
+      allow update: if false;
+      allow delete: if isValidId(commentId) && isAdmin();
+    }
+
+    // Public placement test leaderboard (display name, CEFR level, score; admin-only delete)
+    match /placementResults/{resultId} {
+      allow get: if isValidId(resultId);
+      allow list: if true;
+      allow create: if isValidId(resultId) && isValidPlacementResult(incoming());
+      allow update: if false;
+      allow delete: if isValidId(resultId) && isAdmin();
+    }
+  }
+}
