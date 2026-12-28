@@ -96,30 +96,43 @@ function splitTextForTts(text: string, maxLen = 170): string[] {
   return chunks.length > 0 ? chunks : [text.slice(0, maxLen)];
 }
 
+const BACKUP_TTS_ENDPOINTS = [
+  (q: string) => `https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=ar&client=tw-ob&q=${q}`,
+  (q: string) => `https://translate.google.com/translate_tts?ie=UTF-8&tl=ar&client=tw-ob&q=${q}`,
+  (q: string) => `https://translate.google.com/translate_tts?ie=UTF-8&tl=ar&client=gtx&q=${q}`,
+];
+
+async function fetchChunkFromBackupTts(chunk: string): Promise<Buffer | null> {
+  const q = encodeURIComponent(chunk);
+  for (const buildUrl of BACKUP_TTS_ENDPOINTS) {
+    try {
+      const response = await fetch(buildUrl(q), {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+          Accept: 'audio/mpeg, audio/*;q=0.9',
+          Referer: 'https://translate.google.com/',
+        },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!response.ok) continue;
+      if (!(response.headers.get('content-type') || '').includes('audio')) continue;
+      const arrayBuf = await response.arrayBuffer();
+      if (arrayBuf.byteLength > 0) return Buffer.from(arrayBuf);
+    } catch {
+      // try next endpoint
+    }
+  }
+  return null;
+}
+
 async function fetchBackupArabicTts(text: string): Promise<Buffer | null> {
   const chunks = splitTextForTts(text, 170);
   const buffers: Buffer[] = [];
   for (const chunk of chunks) {
-    const url = `https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=ar&client=tw-ob&q=${encodeURIComponent(chunk)}`;
-    const response = await fetch(url, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; QalamLearner/1.0)',
-        Accept: 'audio/mpeg, audio/*;q=0.9',
-      },
-      signal: AbortSignal.timeout(6000),
-    });
-    if (!response.ok) {
-      return null;
-    }
-    const contentType = response.headers.get('content-type') || '';
-    if (!contentType.includes('audio')) {
-      return null;
-    }
-    const arrayBuf = await response.arrayBuffer();
-    if (arrayBuf.byteLength === 0) {
-      return null;
-    }
-    buffers.push(Buffer.from(arrayBuf));
+    const buffer = await fetchChunkFromBackupTts(chunk);
+    if (!buffer) return null;
+    buffers.push(buffer);
   }
   return buffers.length > 0 ? Buffer.concat(buffers) : null;
 }
