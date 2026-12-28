@@ -684,7 +684,6 @@ async function startServer() {
 
     const sendAudio = (buffer: Buffer, contentType: string) => {
       res.setHeader('Content-Type', contentType);
-      res.setHeader('Content-Length', String(buffer.length));
       res.setHeader('Accept-Ranges', 'bytes');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', 'public, max-age=86400');
