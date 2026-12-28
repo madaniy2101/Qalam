@@ -18,6 +18,7 @@ function shouldBypassCache(url) {
 
   if (url.origin === self.location.origin) {
     if (url.pathname.startsWith('/api/')) return true;
+    if (url.pathname.startsWith('/__/')) return true;
     if (url.pathname.startsWith('/assets/books/')) return true;
     if (url.pathname.startsWith('/@vite') || url.pathname.startsWith('/@id')) return true;
     if (url.pathname.startsWith('/src/') || url.pathname.startsWith('/node_modules/')) return true;

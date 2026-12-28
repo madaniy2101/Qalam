@@ -15,7 +15,6 @@ import {
 } from 'lucide-react';
 import {
   onAuthStateChanged,
-  signInWithPopup,
   signOut,
   User as FirebaseUser,
 } from 'firebase/auth';
@@ -37,12 +36,13 @@ import {
   PlacementQuestion,
 } from '../../data/placementQuestions';
 import {
-  ADMIN_EMAIL,
   auth,
+  consumeAdminRedirectResult,
   db,
-  googleProvider,
   handleFirestoreError,
+  isAdminUser,
   OperationType,
+  signInAdminWithGoogle,
 } from '../../lib/firebase';
 import { CefrLevel, Lesson } from '../../types';
 import { PracticeMeta } from '../../utils/practiceStorage';
@@ -202,14 +202,28 @@ export function PlacementTestPanel({
   const [authBusy, setAuthBusy] = useState(false);
   const [authMessage, setAuthMessage] = useState<string | null>(null);
 
-  const isAdmin = Boolean(user && user.emailVerified && user.email === ADMIN_EMAIL);
+  const isAdmin = isAdminUser(user);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
     });
-    return unsub;
+    let cancelled = false;
+    void consumeAdminRedirectResult().then((res) => {
+      if (cancelled) return;
+      if (res.errorMessage) {
+        setAuthMessage(res.errorMessage);
+      } else if (res.user && !isAdminUser(res.user)) {
+        setAuthMessage(
+          'Bu hisobda natijalarni o‘chirish huquqi yo‘q (faqat egasi o‘chira oladi).'
+        );
+      }
+    });
+    return () => {
+      cancelled = true;
+      unsub();
+    };
   }, []);
 
   useEffect(() => {
@@ -292,18 +306,18 @@ export function PlacementTestPanel({
     if (authBusy) return;
     setAuthBusy(true);
     setAuthMessage(null);
-    try {
-      const result = await signInWithPopup(auth, googleProvider);
-      if (result.user.email !== ADMIN_EMAIL) {
-        setAuthMessage(
-          'Bu hisobda natijalarni o‘chirish huquqi yo‘q (faqat egasi o‘chira oladi).'
-        );
-      }
-    } catch {
-      setAuthMessage('Kirish bekor qilindi yoki amalga oshmadi.');
-    } finally {
-      setAuthBusy(false);
+    const result = await signInAdminWithGoogle();
+    if (result.status === 'redirecting') {
+      return;
     }
+    if (result.status === 'error') {
+      setAuthMessage(result.message);
+    } else if (!isAdminUser(result.user)) {
+      setAuthMessage(
+        'Bu hisobda natijalarni o‘chirish huquqi yo‘q (faqat egasi o‘chira oladi).'
+      );
+    }
+    setAuthBusy(false);
   };
 
   const handleAdminSignOut = async () => {

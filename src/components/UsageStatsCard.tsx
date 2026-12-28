@@ -11,10 +11,10 @@ import {
 } from 'firebase/firestore';
 import { CalendarDays, ShieldCheck, Users } from 'lucide-react';
 import {
-  ADMIN_EMAIL,
   auth,
   db,
   handleFirestoreError,
+  isAdminUser,
   OperationType,
 } from '../lib/firebase';
 
@@ -44,7 +44,7 @@ export function UsageStatsCard() {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [loadedLive, setLoadedLive] = useState(false);
 
-  const isAdmin = Boolean(user && user.emailVerified && user.email === ADMIN_EMAIL);
+  const isAdmin = isAdminUser(user);
 
   useEffect(() => {
     try {
