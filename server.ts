@@ -245,8 +245,9 @@ async function withOneRetry<T>(fn: () => Promise<T>, timeoutMs = 18_000): Promis
   }
 }
 
-async function startServer() {
+export function createApp() {
   const app = express();
+  app.set('trust proxy', true);
 
   app.get('/api/health', (_req, res) => {
     res.status(200).json({ ok: true });
@@ -803,6 +804,12 @@ async function startServer() {
     res.status(404).json({ error: 'API endpoint topilmadi.' });
   });
 
+  return app;
+}
+
+async function startServer() {
+  const app = createApp();
+
   if (!IS_PROD) {
     app.get('/@vite-plugin-pwa/pwa-entry-point-loaded', (_req, res) => {
       res.type('application/javascript').send('export default function registerDevSW() {}\n');
@@ -850,7 +857,10 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+// On Vercel the API runs as a serverless function (api/index.ts), so no listener is started there.
+if (!process.env.VERCEL) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}
