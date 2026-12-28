@@ -1,17 +1,9 @@
 import {createRoot} from 'react-dom/client';
-import {registerSW} from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
 
-if (import.meta.env.DEV) {
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.getRegistrations().then((registrations) => {
-      registrations.forEach((registration) => {
-        void registration.unregister();
-      });
-    });
-  }
-  if ('caches' in window) {
+if ('serviceWorker' in navigator) {
+  if (import.meta.env.DEV && 'caches' in window) {
     window.caches.keys().then((keys) => {
       keys.forEach((key) => {
         if (key.includes('workbox')) {
@@ -20,9 +12,16 @@ if (import.meta.env.DEV) {
       });
     });
   }
-} else {
-  registerSW({
-    immediate: true,
+
+  window.addEventListener('load', () => {
+    navigator.serviceWorker
+      .register('/sw.js', { scope: '/' })
+      .then((registration) => {
+        void registration.update().catch(() => {});
+      })
+      .catch(() => {
+        // Ignore registration failures in unsupported/restricted contexts
+      });
   });
 }
 

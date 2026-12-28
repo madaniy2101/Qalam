@@ -252,6 +252,28 @@ async function startServer() {
     res.status(200).json({ ok: true });
   });
 
+  // Always serve the Service Worker as JavaScript with root scope (prevents SPA HTML fallback in dev/proxies)
+  app.get('/sw.js', (_req, res) => {
+    const candidates = IS_PROD
+      ? [
+          path.resolve(process.cwd(), 'dist/sw.js'),
+          path.resolve(process.cwd(), 'public/sw.js'),
+        ]
+      : [
+          path.resolve(process.cwd(), 'public/sw.js'),
+          path.resolve(process.cwd(), 'dist/sw.js'),
+        ];
+    const swPath = candidates.find((p) => fs.existsSync(p));
+    if (!swPath) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Service-Worker-Allowed', '/');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(swPath);
+  });
+
   // Serve PDF via /api/ so even older Service Workers bypass navigateFallback (index.html)
   // Prefers the crisp 9.5 MB 95-page grayscale PDF so downloads and builds stay fast and compact
   const serveMabdaulPdf = (req: express.Request, res: express.Response, defaultDownload: boolean) => {
